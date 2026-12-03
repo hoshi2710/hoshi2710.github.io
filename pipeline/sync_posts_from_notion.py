@@ -9,6 +9,8 @@ import requests
 import yaml
 from notion_client import Client
 
+from notion_snapshot import load_data_source_pages
+
 posts_mdx_dir = Path("../posts")
 
 notion = Client(auth=os.getenv("NOTION_API_KEY", None))
@@ -67,7 +69,7 @@ def make_mdx(record):
     return f"---\n{fm}---\n\n{body}\n"
 
 
-def sync_records_to_mdx(records):
+def sync_records_to_mdx(records, source_page_ids):
     posts_mdx_dir.mkdir(parents=True, exist_ok=True)
     existing = read_existing_mdx_files()
     for record in records:
@@ -81,6 +83,8 @@ def sync_records_to_mdx(records):
 
         if old is None:
             path = posts_mdx_dir / f"{slug}.mdx"
+            if path.exists():
+                raise FileExistsError(f"slug collision: {path.name}")
             path.write_text(new_mdx, encoding="utf-8")
             print(f"[CREATE] {path}")
             continue
@@ -123,6 +127,8 @@ def sync_records_to_mdx(records):
         print(f"[UPDATE] {old['path']}")
         del existing[page_id]
     for page_id, info in existing.items():
+        if page_id in source_page_ids:
+            continue
         path = info["path"]
         slug = info["meta"]["slug"]
 
@@ -255,43 +261,45 @@ def replace_file_urls(mkdn, urls):
     return result
 
 
-def load_db_values(db_id):
-    db = notion.databases.retrieve(database_id=db_id)
-    data_src_id = db["data_sources"][0]["id"]
-    results = (notion.data_sources.query(data_source_id=data_src_id))["results"]
-    return results
+def main():
+    results, source_page_ids = load_data_source_pages(notion, posts_db_id)
+    records = []
+    slugs = []
+
+    for record in results:
+        tmp = {}
+        for key, path in content_paths.items():
+            try:
+                value = extract_values(record, path)
+            except (KeyError, IndexError, TypeError):
+                value = None
+            if value is None:
+                tmp = None
+                break
+            tmp[key] = value
+        if tmp is None:
+            print(f"[SKIP METADATA] {record['id']}; preserving any existing file")
+            continue
+        if tmp["slug"] in slugs:
+            raise ValueError(f"slug collision: {tmp['slug']}")
+        slugs.append(tmp["slug"])
+        mkdn = notion.pages.retrieve_markdown(page_id=tmp["page_id"])
+        blocks = (notion.blocks.children.list(block_id=tmp["page_id"]))["results"]
+        mkdn_contents = mkdn["markdown"]
+        tmp["contents"] = mkdn_contents
+        tmp["images"] = extract_image_urls_from_blocks(blocks)
+        tmp["files"] = extract_file_urls_from_blocks(blocks)
+
+        replace_images_url = file_download_from_urls(tmp["images"], "images", tmp["slug"])
+        replace_files_url = file_download_from_urls(tmp["files"], "files", tmp["slug"])
+        tmp["image_files"] = [f["local"].split("/")[-1] for f in replace_images_url]
+        tmp["common_files"] = [f["local"].split("/")[-1] for f in replace_files_url]
+        tmp["contents"] = replace_image_urls(tmp["contents"], replace_images_url)
+        tmp["contents"] = replace_file_urls(tmp["contents"], replace_files_url)
+        tmp["contents"] = standardization_markdown(tmp["contents"])
+        records.append(tmp)
+    sync_records_to_mdx(records, source_page_ids)
 
 
-results = load_db_values(posts_db_id)
-records = []
-slugs = []
-
-for record in results:
-    tmp = {}
-    for key, path in content_paths.items():
-        value = extract_values(record, path)
-        if value is None:
-            tmp = None
-            break
-        tmp[key] = value
-    if tmp is None:
-        continue
-    if tmp["slug"] in slugs:
-        raise ValueError(f"slug collision: {tmp['slug']}")
-    slugs.append(tmp["slug"])
-    mkdn = notion.pages.retrieve_markdown(page_id=tmp["page_id"])
-    blocks = (notion.blocks.children.list(block_id=tmp["page_id"]))["results"]
-    mkdn_contents = mkdn["markdown"]
-    tmp["contents"] = mkdn_contents
-    tmp["images"] = extract_image_urls_from_blocks(blocks)
-    tmp["files"] = extract_file_urls_from_blocks(blocks)
-
-    replace_images_url = file_download_from_urls(tmp["images"], "images", tmp["slug"])
-    replace_files_url = file_download_from_urls(tmp["files"], "files", tmp["slug"])
-    tmp["image_files"] = [f["local"].split("/")[-1] for f in replace_images_url]
-    tmp["common_files"] = [f["local"].split("/")[-1] for f in replace_files_url]
-    tmp["contents"] = replace_image_urls(tmp["contents"], replace_images_url)
-    tmp["contents"] = replace_file_urls(tmp["contents"], replace_files_url)
-    tmp["contents"] = standardization_markdown(tmp["contents"])
-    records.append(tmp)
-sync_records_to_mdx(records)
+if __name__ == "__main__":
+    main()
