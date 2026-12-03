@@ -1,0 +1,18 @@
+---
+page_id: 41ea954b-2063-80d7-a8c4-fed6223cbecd
+title: Donakawa - AI 소비 관리 플랫폼
+slug: donakawa
+featured: true
+description: 상품 URL 등록을 비동기로 전환하고, API 서버가 두 대여도 요청한 클라이언트에 완료 이벤트가 전달되도록 설계했습니다.
+stack:
+- Node.js
+content_hash: 6f1ce5aa5eb7f0144b87020bcfeabbfada7408ab3a3eb79c14d88c0a7313c3e0
+---
+
+랫폼
+상품 URL 등록을 비동기로 전환하고, API 서버가 두 대여도 요청한 클라이언트에 완료 이벤트가 전달되도록 설계했습니다.
+## 담당 역할
+백엔드 API 개발 및 AWS 인프라 구성. 상품 링크를 수집 작업으로 등록하고 처리 결과를 위시리스트에 반영하는 흐름을 설계·구현했습니다.
+## 구현
+Node.js·TypeScript·Express API가 작업 ID를 반환하고, SQS와 Lambda가 수집·저장을 처리합니다. Valkey의 상태 변경 이벤트를 각 API 서버에서 구독해 SSE로 전달합니다.
+[상품 수집 워크플로 구현 글](https://hoshi2710.github.io/blog/2026-03-24-sqs-lambda-valkey-sse-crawling-workflow/)
